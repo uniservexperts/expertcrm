@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Lead, LeadActivity, Profile, fmtDate, toLocalDateStr, followUpLabel, followUpTone, FOLLOWUP_TYPES, LEAD_SOURCES, buildLatestNoteMap } from "@/lib/types";
 import { Badge, Btn, Field, inputCls, Modal, PhoneLink } from "@/components/ui";
 import { useClosingStatuses } from "@/lib/useClosingStatuses";
+import { useTeamSharing } from "@/lib/useTeamSharing";
 
 export default function LeadDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -30,6 +31,11 @@ export default function LeadDetailPage() {
   const [countryVal, setCountryVal] = useState<number | "">("");
   const [sourceVal, setSourceVal] = useState("");
   const [countries, setCountries] = useState<{ id: number; name: string }[]>([]);
+  const [handoverStatuses, setHandoverStatuses] = useState<string[]>([]);
+  const [handoverStaff, setHandoverStaff] = useState<{ id: string; full_name: string }[]>([]);
+  const [handoverTo, setHandoverTo] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveMsg, setSaveMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   async function load() {
     const { data: { user } } = await supabase.auth.getUser();
@@ -54,8 +60,20 @@ export default function LeadDetailPage() {
     )[id] || "";
     setNote(latestNote);
     setLastNoteText(latestNote);
-    const { data: statusRows } = await supabase.from("lead_statuses").select("name").order("sort_order");
+    let statusRows: any[] | null = null;
+    const withFlag = await supabase.from("lead_statuses").select("name, allows_handover").order("sort_order");
+    if (withFlag.error) {
+      // hand-over upgrade (handover.sql) not run yet: the feature simply stays hidden
+      statusRows = (await supabase.from("lead_statuses").select("name").order("sort_order")).data;
+    } else {
+      statusRows = withFlag.data;
+    }
     setStatuses((statusRows || []).map((s) => s.name));
+    setHandoverStatuses((statusRows || []).filter((s) => s.allows_handover).map((s) => s.name));
+    if (profile?.role !== "admin") {
+      const { data: hs } = await supabase.rpc("list_handover_staff");
+      setHandoverStaff(hs || []);
+    }
     const { data: staffRows } = await supabase.from("profiles").select("*").eq("role", "staff");
     setStaffAll(staffRows || []);
     if (profile?.role === "admin") setStaffOptions((staffRows || []).filter((s: Profile) => s.active));
@@ -68,8 +86,9 @@ export default function LeadDetailPage() {
   }
 
   const CLOSING_STATUSES = useClosingStatuses();
+  const sharing = useTeamSharing();
   async function saveUpdate() {
-    if (!lead) return;
+    if (!lead || saving) return;
     const changes: string[] = [];
     const patch: any = {};
 
@@ -101,12 +120,43 @@ export default function LeadDetailPage() {
       changes.push(`Follow-up: ${fuType} on ${fmtDate(fuDate)}${fuNoteTrimmed ? " — " + fuNoteTrimmed : ""}`);
     }
 
-    if (!changes.length) return;
+    // Hand-over to another staff member (only offered for statuses that allow it)
+    const wantsHandover = me?.role !== "admin" && handoverStatuses.includes(statusVal) && !!handoverTo && handoverTo !== lead.assigned_staff_id;
+
+    if (!changes.length && !wantsHandover) return;
+    setSaving(true);
+    setSaveMsg(null);
+
+    // 1. save the status / note / follow-up first (the hand-over needs the new status in place)
     if (Object.keys(patch).length) {
-      await supabase.from("leads").update(patch).eq("id", id);
+      const { error } = await supabase.from("leads").update(patch).eq("id", id);
+      if (error) { setSaving(false); setSaveMsg({ kind: "err", text: `Could not save: ${error.message}` }); return; }
     }
-    await logActivity("Lead updated", changes.join(" · "));
+    if (changes.length) await logActivity("Lead updated", changes.join(" · "));
     setFuNote("");
+
+    // 2. then hand the lead over
+    if (wantsHandover) {
+      const { error } = await supabase.rpc("handover_lead", { p_lead_id: id, p_new_staff_id: handoverTo });
+      setSaving(false);
+      if (error) {
+        setSaveMsg({ kind: "err", text: `${changes.length ? "Your update was saved, but the hand-over did not work: " : "The hand-over did not work: "}${error.message}` });
+        load();
+        return;
+      }
+      const name = handoverStaff.find((x) => x.id === handoverTo)?.full_name || "the selected staff member";
+      setHandoverTo("");
+      if (sharing) {
+        setSaveMsg({ kind: "ok", text: `Handed over to ${name}.` });
+        load();
+      } else {
+        // without team sharing this lead is no longer visible to you
+        setSaveMsg({ kind: "ok", text: `Handed over to ${name}. Taking you back to your leads…` });
+        setTimeout(() => router.push("/leads"), 1500);
+      }
+      return;
+    }
+    setSaving(false);
     load();
   }
   async function markCompleted() {
@@ -235,6 +285,20 @@ export default function LeadDetailPage() {
               </select>
             </Field>
 
+            {!isAdmin && handoverStatuses.includes(statusVal) && handoverStaff.some((x) => x.id !== lead.assigned_staff_id) && (
+              <div className="rounded-md border border-indigo-200 bg-indigo-50/60 p-3">
+                <Field label="Hand over this lead to (optional)">
+                  <select className={inputCls} value={handoverTo} onChange={(e) => setHandoverTo(e.target.value)}>
+                    <option value="">Keep it with {assignedName}</option>
+                    {handoverStaff.filter((x) => x.id !== lead.assigned_staff_id).map((x) => (
+                      <option key={x.id} value={x.id}>{x.full_name}</option>
+                    ))}
+                  </select>
+                </Field>
+                <div className="text-xs text-slate-500 mt-1.5">The lead moves to that person's list. Your note and status are saved with it.</div>
+              </div>
+            )}
+
             {!CLOSING_STATUSES.includes(statusVal) && (
               <div>
                 <div className="text-xs font-medium mb-2 text-slate-500">Next follow-up (shown below if one's already set — change it to reschedule, or leave as is)</div>
@@ -248,7 +312,10 @@ export default function LeadDetailPage() {
               </div>
             )}
 
-            <Btn className="w-full justify-center" onClick={saveUpdate}>Save update</Btn>
+            <Btn className="w-full justify-center" onClick={saveUpdate} disabled={saving}>
+              {saving ? "Saving…" : !isAdmin && handoverStatuses.includes(statusVal) && handoverTo && handoverTo !== lead.assigned_staff_id ? "Save and hand over" : "Save update"}
+            </Btn>
+            {saveMsg && <div className={`text-xs ${saveMsg.kind === "ok" ? "text-emerald-700" : "text-red-600"}`}>{saveMsg.text}</div>}
           </div>
 
           {isAdmin && (

@@ -198,3 +198,11 @@ and cannot be removed.
 Reports -> "Day-wise report": new leads added and status counts for each of the last 7 / 14 / 30 days,
 for the whole team and as a separate table per staff member. Tick boxes choose which counts to show.
 Staff see the same report for their own numbers only. No database changes needed.
+
+## Hand-over (e.g. status "Visited")
+
+- `supabase/handover.sql` — run once. Adds a per-status setting "Allow hand-over" (starts ON for "Visited"),
+  and one controlled database action so a staff member can pass a lead to another active staff member
+  while the lead is in such a status. Changing a lead's owner at any other time stays Admin-only.
+- Settings -> Lead statuses -> tick "Allow hand-over" on any status that should work this way.
+- On a lead: set the status to Visited -> "Hand over this lead to" appears -> Save and hand over.

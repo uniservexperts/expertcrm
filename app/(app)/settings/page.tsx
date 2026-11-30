@@ -29,6 +29,8 @@ export default function SettingsPage() {
   const [me, setMe] = useState<{ id: string; name: string } | null>(null);
   const [closesAvailable, setClosesAvailable] = useState(true);
   const [newStatusCloses, setNewStatusCloses] = useState(false);
+  const [handoverAvailable, setHandoverAvailable] = useState(true);
+  const [newStatusHandover, setNewStatusHandover] = useState(false);
   const [listMsg, setListMsg] = useState("");
   const [del, setDel] = useState<DeleteTarget | null>(null);
   const [replacement, setReplacement] = useState("");
@@ -55,6 +57,7 @@ export default function SettingsPage() {
       const { data: s } = await supabase.from("lead_statuses").select("*").order("sort_order");
       setStatuses(s || []);
       setClosesAvailable(!s || !s.length || "closes_lead" in s[0]);
+      setHandoverAvailable(!s || !s.length || "allows_handover" in s[0]);
       const { data: st } = await supabase.from("profiles").select("*").eq("role", "staff");
       setStaff(st || []);
       const { data: sh, error: shErr } = await supabase.from("app_settings").select("value").eq("key", "staff_share_leads").maybeSingle();
@@ -104,9 +107,22 @@ export default function SettingsPage() {
     const nextOrder = Math.max(0, ...statuses.map((s) => s.sort_order || 0)) + 1;
     const row: any = { name, sort_order: nextOrder };
     if (closesAvailable) row.closes_lead = newStatusCloses;
+    if (handoverAvailable) row.allows_handover = newStatusHandover;
     const { error } = await supabase.from("lead_statuses").insert(row);
     if (error) { setListMsg(error.message); return; }
-    setNewStatus(""); setNewStatusCloses(false); setListMsg(""); load();
+    setNewStatus(""); setNewStatusCloses(false); setNewStatusHandover(false); setListMsg(""); load();
+  }
+
+  // Turn "Allow hand-over" on/off for a status
+  async function toggleHandover(st: any) {
+    setListMsg("");
+    const next = !st.allows_handover;
+    const { error } = await supabase.from("lead_statuses").update({ allows_handover: next }).eq("id", st.id);
+    if (error) { setListMsg(error.message); return; }
+    setListMsg(next
+      ? `"${st.name}": staff can now hand a lead over to another staff member when it is in this status.`
+      : `"${st.name}": hand-over is switched off for this status.`);
+    load();
   }
 
   // Turn "No follow-up needed" on/off for a status
@@ -294,7 +310,11 @@ export default function SettingsPage() {
             <div className="text-sm font-semibold mb-1 text-ink">Lead statuses</div>
             <div className="text-xs text-slate-500 mb-3">
               Tick <b>No follow-up needed</b> for statuses like Not Interested, Cancelled or Closed. A lead set to one of them has its follow-up date cleared automatically.
+              Tick <b>Allow hand-over</b> for a status like Visited: staff can then pass a lead in that status to any other staff member.
             </div>
+            {!handoverAvailable && (
+              <div className="text-xs text-amber-700 mb-3">To use hand-over, run <b>supabase/handover.sql</b> once in your Supabase SQL Editor, then reload this page.</div>
+            )}
             {!closesAvailable && (
               <div className="text-xs text-amber-700 mb-3">To use this setting, run <b>supabase/status_rules.sql</b> once in your Supabase SQL Editor, then reload this page.</div>
             )}
@@ -308,11 +328,17 @@ export default function SettingsPage() {
                       {st.name}
                       {isProtected && <Badge>System</Badge>}
                     </span>
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                       {closesAvailable && (
                         <label className="flex items-center gap-1.5 text-xs text-slate-500 cursor-pointer">
                           <input type="checkbox" checked={!!st.closes_lead} onChange={() => toggleCloses(st)} />
                           No follow-up needed
+                        </label>
+                      )}
+                      {handoverAvailable && (
+                        <label className="flex items-center gap-1.5 text-xs text-slate-500 cursor-pointer">
+                          <input type="checkbox" checked={!!st.allows_handover} onChange={() => toggleHandover(st)} />
+                          Allow hand-over
                         </label>
                       )}
                       <button
@@ -336,6 +362,12 @@ export default function SettingsPage() {
                 <label className="flex items-center gap-1.5 text-xs text-slate-500 whitespace-nowrap cursor-pointer">
                   <input type="checkbox" checked={newStatusCloses} onChange={(e) => setNewStatusCloses(e.target.checked)} />
                   No follow-up needed
+                </label>
+              )}
+              {handoverAvailable && (
+                <label className="flex items-center gap-1.5 text-xs text-slate-500 whitespace-nowrap cursor-pointer">
+                  <input type="checkbox" checked={newStatusHandover} onChange={(e) => setNewStatusHandover(e.target.checked)} />
+                  Allow hand-over
                 </label>
               )}
               <Btn onClick={addStatus}>Add</Btn>
