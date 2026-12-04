@@ -11,6 +11,8 @@ import { useTeamSharing } from "@/lib/useTeamSharing";
 import { useClosingStatuses } from "@/lib/useClosingStatuses";
 import { Search, X, Download } from "lucide-react";
 import { sortLeads, SORT_DEFS, SortKey, SortDir } from "@/lib/leadSort";
+import LeadFilterPanel from "@/components/LeadFilterPanel";
+import { LeadFilters, emptyFilters, applyLeadFilters } from "@/lib/leadFilters";
 import { buildXlsx, downloadFile, XLSX_MIME } from "@/lib/xlsx";
 import { leadsToRows, toCsv, EXPORT_HEADERS, EXPORT_WIDTHS } from "@/lib/export";
 
@@ -30,7 +32,7 @@ function LeadsPageInner() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [staffOptions, setStaffOptions] = useState<Profile[]>([]);
   const [countries, setCountries] = useState<{ id: number; name: string }[]>([]);
-  const [statusFilter, setStatusFilter] = useState(() => searchParams.get("status") || "all");
+  const [flt, setFlt] = useState<LeadFilters>(() => ({ ...emptyFilters("created"), status: searchParams.get("status") || "" }));
   const [showNew, setShowNew] = useState(false);
   const [dup, setDup] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -84,9 +86,10 @@ function LeadsPageInner() {
   const baseLeads = me ? leads.filter((l) => inScope(l.assigned_staff_id, effectiveScope, me.id)) : leads;
   const showAssigned = isAdmin || (sharing && effectiveScope !== "mine");
   const presentStatuses = new Set(baseLeads.map((l) => l.status));
-  const statuses = [...statusOrder.filter((x) => presentStatuses.has(x)), ...Array.from(presentStatuses).filter((x) => !statusOrder.includes(x))];
+  const statuses = [...statusOrder, ...Array.from(presentStatuses).filter((x) => !statusOrder.includes(x))];
+  const sourceOptions = Array.from(new Set([...LEAD_SOURCES, ...baseLeads.map((l) => l.source || "").filter(Boolean)]));
 
-  let filtered = statusFilter === "all" ? baseLeads : baseLeads.filter((l) => l.status === statusFilter);
+  let filtered = applyLeadFilters(baseLeads, flt);
   if (staffIdParam) filtered = filtered.filter((l) => l.assigned_staff_id === staffIdParam);
   if (countryIdParam) filtered = filtered.filter((l) => l.country_id === Number(countryIdParam));
   if (sourceParam) filtered = filtered.filter((l) => l.source === sourceParam);
@@ -186,10 +189,6 @@ function LeadsPageInner() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
         <h2 className="text-lg font-semibold text-ink">{isAdmin ? "All leads" : effectiveScope === "others" ? "Colleagues' leads" : effectiveScope === "all" ? "All team leads" : "My leads"}</h2>
         <div className="flex gap-2">
-          <select className="border border-slate-200 rounded-md px-2.5 py-1.5 text-sm flex-1 sm:flex-none" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="all">All statuses</option>
-            {statuses.map((s) => <option key={s}>{s}</option>)}
-          </select>
           {isAdmin && (
             <div className="relative">
               <Btn variant="ghost" onClick={() => setExportOpen((o) => !o)}><Download size={15} /> Export</Btn>
@@ -257,6 +256,18 @@ function LeadsPageInner() {
             ));
           })}
         </select>
+      </div>
+      <div className="mb-3">
+        <LeadFilterPanel
+          filters={flt}
+          onChange={setFlt}
+          defaultDateField="created"
+          statuses={statuses}
+          countries={countries}
+          sources={sourceOptions}
+          staffOptions={showAssigned ? allStaff.map((x) => ({ id: x.id, name: x.full_name })) : []}
+          allowUnassigned={showAssigned}
+        />
       </div>
       <div className="text-xs text-slate-400 mb-3">
         {filtered.length === baseLeads.length ? `${baseLeads.length} leads` : `Showing ${filtered.length} of ${baseLeads.length} leads`}

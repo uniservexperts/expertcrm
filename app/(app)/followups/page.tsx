@@ -3,11 +3,13 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { Lead, Profile, Scope, inScope, todayStr, dayDiff, followUpLabel, followUpTone, buildLatestNoteMap } from "@/lib/types";
+import { Lead, Profile, Scope, inScope, todayStr, dayDiff, followUpLabel, followUpTone, buildLatestNoteMap, LEAD_SOURCES } from "@/lib/types";
 import { Badge, PhoneLink, ScopeToggle } from "@/components/ui";
 import { useScope } from "@/lib/useScope";
 import { useTeamSharing } from "@/lib/useTeamSharing";
 import { useClosingStatuses } from "@/lib/useClosingStatuses";
+import LeadFilterPanel from "@/components/LeadFilterPanel";
+import { LeadFilters, emptyFilters, applyLeadFilters } from "@/lib/leadFilters";
 
 function addDays(dateStr: string, n: number) {
   const d = new Date(dateStr + "T00:00:00");
@@ -31,7 +33,9 @@ export default function FollowUpCenterPage() {
   const sharing = useTeamSharing();
   const [scope, setScope] = useScope();
   const CLOSING_STATUSES = useClosingStatuses();
-  const [staffFilter, setStaffFilter] = useState<string | null>(null);
+  const [flt, setFlt] = useState<LeadFilters>(() => emptyFilters("followup"));
+  const [statusNames, setStatusNames] = useState<string[]>([]);
+  const [countries, setCountries] = useState<{ id: number; name: string }[]>([]);
 
   // Links from the Admin's Staff Reports page open this screen pre-filtered
   useEffect(() => {
@@ -39,7 +43,7 @@ export default function FollowUpCenterPage() {
       const p = new URLSearchParams(window.location.search);
       const sid = p.get("staffId");
       const t = p.get("tab");
-      if (sid) setStaffFilter(sid);
+      if (sid) setFlt((f) => ({ ...f, staff: sid }));
       if (t && ["today", "tomorrow", "upcoming", "overdue", "none", "completed"].includes(t)) setTab(t);
     } catch {}
   }, []);
@@ -59,6 +63,10 @@ export default function FollowUpCenterPage() {
       setActivityLeadIds(new Set((completedActs || []).map((a) => a.lead_id)));
       const { data: noteRows } = await supabase.from("lead_activities").select("lead_id, activity_type, detail, created_at").in("activity_type", ["Note added", "Lead updated"]).order("created_at", { ascending: false });
       setLatestNotes(buildLatestNoteMap(noteRows || []));
+      const { data: stRows } = await supabase.from("lead_statuses").select("name").order("sort_order");
+      setStatusNames((stRows || []).map((x: any) => x.name));
+      const { data: cRows } = await supabase.from("countries").select("*").order("name");
+      setCountries(cRows || []);
       setLoading(false);
     })();
   }, []);
@@ -72,29 +80,26 @@ export default function FollowUpCenterPage() {
   // Staff see their own follow-ups by default; with team sharing on they can switch to colleagues'
   const effectiveScope: Scope = isAdmin ? "all" : sharing ? scope : "mine";
   const scopedByRole = me ? leads.filter((l) => inScope(l.assigned_staff_id, effectiveScope, me.id)) : leads;
-  const scoped = staffFilter ? scopedByRole.filter((l) => l.assigned_staff_id === staffFilter) : scopedByRole;
+  // Filters apply to every tab. The one exception: when filtering by FOLLOW-UP date, the
+  // "No follow-up" and "Completed" tabs ignore the date range (those leads have no date to compare).
+  const filteredAll = applyLeadFilters(scopedByRole, flt);
+  const filteredNoDate = flt.dateField === "followup" ? applyLeadFilters(scopedByRole, { ...flt, from: "", to: "" }) : filteredAll;
+  const sourceOptions = Array.from(new Set([...LEAD_SOURCES, ...leads.map((l) => l.source || "").filter(Boolean)]));
   const showAssigned = isAdmin || (sharing && effectiveScope !== "mine");
   const staffName = (id: string | null) => allStaff.find((s) => s.id === id)?.full_name || "Unassigned";
   const buckets: Record<string, Lead[]> = {
-    today: scoped.filter((l) => l.next_followup_date === today),
-    tomorrow: scoped.filter((l) => l.next_followup_date === tomorrow),
-    upcoming: scoped.filter((l) => l.next_followup_date && dayDiff(l.next_followup_date) > 1),
-    overdue: scoped.filter((l) => l.next_followup_date && dayDiff(l.next_followup_date) < 0),
-    none: scoped.filter((l) => !l.next_followup_date && !l.converted && !isClosed(l)),
-    completed: scoped.filter((l) => activityLeadIds.has(l.id)),
+    today: filteredAll.filter((l) => l.next_followup_date === today),
+    tomorrow: filteredAll.filter((l) => l.next_followup_date === tomorrow),
+    upcoming: filteredAll.filter((l) => l.next_followup_date && dayDiff(l.next_followup_date) > 1),
+    overdue: filteredAll.filter((l) => l.next_followup_date && dayDiff(l.next_followup_date) < 0),
+    none: filteredNoDate.filter((l) => !l.next_followup_date && !l.converted && !isClosed(l)),
+    completed: filteredNoDate.filter((l) => activityLeadIds.has(l.id)),
   };
   const tabs: [string, string][] = [["today", "Today"], ["tomorrow", "Tomorrow"], ["upcoming", "Upcoming"], ["overdue", "Overdue"], ["none", "No follow-up"], ["completed", "Completed"]];
 
   return (
     <div>
       <h2 className="text-lg font-semibold mb-3 text-ink">Follow-up Center</h2>
-      {staffFilter && (
-        <div className="mb-3 flex items-center gap-2 text-sm">
-          <span className="text-slate-500">Filtered by:</span>
-          <Badge tone="blue">Staff: {staffName(staffFilter)}</Badge>
-          <button type="button" onClick={() => setStaffFilter(null)} className="text-xs text-navy3 underline">Clear filter</button>
-        </div>
-      )}
       {!isAdmin && sharing && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <ScopeToggle value={effectiveScope} onChange={setScope} />
@@ -103,6 +108,18 @@ export default function FollowUpCenterPage() {
           )}
         </div>
       )}
+      <div className="mb-4">
+        <LeadFilterPanel
+          filters={flt}
+          onChange={setFlt}
+          defaultDateField="followup"
+          statuses={statusNames}
+          countries={countries}
+          sources={sourceOptions}
+          staffOptions={showAssigned ? allStaff.map((x) => ({ id: x.id, name: x.full_name })) : []}
+          allowUnassigned={showAssigned}
+        />
+      </div>
       <div className="flex gap-1 mb-4 border-b border-slate-200 overflow-x-auto whitespace-nowrap">
         {tabs.map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)} className={`px-3.5 py-2 text-sm font-medium relative flex-shrink-0 ${tab === k ? "text-navy" : "text-slate-400"}`}>

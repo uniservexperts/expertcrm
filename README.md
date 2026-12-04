@@ -206,3 +206,10 @@ Staff see the same report for their own numbers only. No database changes needed
   while the lead is in such a status. Changing a lead's owner at any other time stays Admin-only.
 - Settings -> Lead statuses -> tick "Allow hand-over" on any status that should work this way.
 - On a lead: set the status to Visited -> "Hand over this lead to" appears -> Save and hand over.
+
+## Filters on Leads and Follow-up Center
+
+Both pages have a "Filters" panel for every user: a date range (choose which date: date added,
+last updated or next follow-up; quick buttons or custom from/to), plus status, country, source
+and assigned staff. Active filters show when the panel is closed. Leads export uses the filters.
+No database changes needed.
