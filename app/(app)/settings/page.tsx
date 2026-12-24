@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Badge, Btn, inputCls, Field, Modal, statusDotColor } from "@/components/ui";
 import { removeStatus, removeCountry } from "@/lib/lookups";
 import { Trash2 } from "lucide-react";
+import StaffManager from "@/components/StaffManager";
 
 type DeleteTarget = { kind: "status" | "country"; id: number; name: string; leadCount: number; clientCount: number };
 
@@ -17,12 +18,8 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [countries, setCountries] = useState<any[]>([]);
   const [statuses, setStatuses] = useState<any[]>([]);
-  const [staff, setStaff] = useState<any[]>([]);
   const [newCountry, setNewCountry] = useState("");
   const [newStatus, setNewStatus] = useState("");
-  const [newStaff, setNewStaff] = useState({ full_name: "", email: "", password: "" });
-  const [staffErr, setStaffErr] = useState("");
-  const [staffMsg, setStaffMsg] = useState("");
   const [sharing, setSharing] = useState(false);
   const [sharingAvailable, setSharingAvailable] = useState(true);
   const [sharingMsg, setSharingMsg] = useState("");
@@ -58,8 +55,6 @@ export default function SettingsPage() {
       setStatuses(s || []);
       setClosesAvailable(!s || !s.length || "closes_lead" in s[0]);
       setHandoverAvailable(!s || !s.length || "allows_handover" in s[0]);
-      const { data: st } = await supabase.from("profiles").select("*").eq("role", "staff");
-      setStaff(st || []);
       const { data: sh, error: shErr } = await supabase.from("app_settings").select("value").eq("key", "staff_share_leads").maybeSingle();
       if (shErr) setSharingAvailable(false);
       else { setSharingAvailable(true); setSharing(sh?.value === "true"); }
@@ -186,21 +181,6 @@ export default function SettingsPage() {
     }
     setDelBusy(false);
   }
-  async function toggleStaff(s: any) {
-    await supabase.from("profiles").update({ active: !s.active }).eq("id", s.id);
-    load();
-  }
-  async function addStaff(e: React.FormEvent) {
-    e.preventDefault();
-    setStaffErr(""); setStaffMsg("");
-    const res = await fetch("/api/admin/create-staff", { method: "POST", body: JSON.stringify(newStaff) });
-    const data = await res.json();
-    if (!res.ok) { setStaffErr(data.error); return; }
-    setStaffMsg(`Staff account created for ${data.full_name}.`);
-    setNewStaff({ full_name: "", email: "", password: "" });
-    load();
-  }
-
   const replTarget = del?.kind === "status" ? statuses.find((x) => String(x.id) === replacement) : null;
   const delInUse = !!del && del.leadCount + del.clientCount > 0;
 
@@ -255,29 +235,7 @@ export default function SettingsPage() {
             {sharingMsg && <div className="text-xs text-slate-600 mt-3">{sharingMsg}</div>}
           </div>
 
-          <div>
-            <div className="text-sm font-semibold mb-3 text-ink">Staff members</div>
-            <div className="rounded-lg border border-slate-200 divide-y mb-3 bg-white">
-              {staff.map((s) => (
-                <div key={s.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
-                  <span>{s.full_name}</span>
-                  <div className="flex items-center gap-2">
-                    <Badge tone={s.active ? "green" : "red"}>{s.active ? "Active" : "Inactive"}</Badge>
-                    <Btn variant="ghost" onClick={() => toggleStaff(s)}>{s.active ? "Deactivate" : "Activate"}</Btn>
-                  </div>
-                </div>
-              ))}
-              {!staff.length && <div className="px-4 py-3 text-sm text-slate-400">No staff accounts yet — add one below.</div>}
-            </div>
-            <form onSubmit={addStaff} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input placeholder="Full name" required className={inputCls} value={newStaff.full_name} onChange={(e) => setNewStaff({ ...newStaff, full_name: e.target.value })} />
-              <input placeholder="Email" type="email" required className={inputCls} value={newStaff.email} onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })} />
-              <input placeholder="Temporary password" required className={inputCls} value={newStaff.password} onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })} />
-              <Btn type="submit" className="sm:col-span-3 justify-center">Create staff account</Btn>
-            </form>
-            {staffErr && <div className="text-xs text-red-600 mt-2">{staffErr}</div>}
-            {staffMsg && <div className="text-xs text-emerald-600 mt-2">{staffMsg}</div>}
-          </div>
+          <StaffManager />
 
           {listMsg && (
             <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">{listMsg}</div>

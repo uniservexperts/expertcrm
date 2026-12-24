@@ -213,3 +213,13 @@ Both pages have a "Filters" panel for every user: a date range (choose which dat
 last updated or next follow-up; quick buttons or custom from/to), plus status, country, source
 and assigned staff. Active filters show when the panel is closed. Leads export uses the filters.
 No database changes needed.
+
+## Staff logins (Settings -> Staff members, Admin only)
+
+- Shows each staff member's username (email) and last sign-in.
+- **Edit login**: change name, username (email) or set a new password (a readable one can be generated);
+  the new password is shown once so it can be copied and shared. Existing passwords can never be shown
+  (Supabase stores them encrypted).
+- **Deactivate / Activate**: a deactivated staff member cannot sign in, and anyone already signed in is
+  sent to a notice page on their next page load. Their leads stay assigned to them.
+- Uses the server-side `SUPABASE_SERVICE_ROLE_KEY` already configured in Vercel. No SQL needed.

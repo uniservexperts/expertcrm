@@ -17,7 +17,10 @@ export default function LoginPage() {
     setLoading(true);
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     setLoading(false);
-    if (error) { setErr(error.message); return; }
+    if (error) {
+      setErr(/banned|deactivat/i.test(error.message) ? "This account has been deactivated. Please contact your Admin." : error.message);
+      return;
+    }
     router.push("/dashboard");
     router.refresh();
   }

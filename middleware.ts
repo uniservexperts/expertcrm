@@ -25,9 +25,10 @@ export async function middleware(request: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser();
 
   const isLoginPage = request.nextUrl.pathname.startsWith("/login");
+  const isInactivePage = request.nextUrl.pathname.startsWith("/inactive");
   const isPublicAsset = request.nextUrl.pathname.startsWith("/_next") || request.nextUrl.pathname.startsWith("/api");
 
-  if (!user && !isLoginPage && !isPublicAsset) {
+  if (!user && !isLoginPage && !isInactivePage && !isPublicAsset) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     return NextResponse.redirect(url);
@@ -36,6 +37,16 @@ export async function middleware(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
     return NextResponse.redirect(url);
+  }
+
+  // A deactivated staff member can no longer use the app, even with a session that is still open
+  if (user && !isInactivePage && !isPublicAsset) {
+    const { data: me } = await supabase.from("profiles").select("active").eq("id", user.id).maybeSingle();
+    if (me && me.active === false) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/inactive";
+      return NextResponse.redirect(url);
+    }
   }
 
   return response;
